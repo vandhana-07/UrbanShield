@@ -80,7 +80,7 @@ UrbanShield uses publicly available real-world Chennai rainfall and flood/inunda
 * **GCC Disaster Management Cell**: 53 designated municipal flood hotspots identified during Cyclone Nivar and extreme monsoon events.
 * **India Meteorological Department (IMD)**: 119 weather station records providing observed rainfall metrics across the Chennai metropolitan area.
 * **CMDA / GCC Master Plan**: 7,453 geospatial polygons categorizing flood hazard susceptibility.
-* **Critical Infrastructure (REC Campus)**: Rajalakshmi Engineering College (Thandalam, Chennai — `13.009644, 80.004336`) integrated with distance-weighted spatial proximity to nearest IMD Chembarambakkam station (`47.0mm`, `5.76km`).
+* **Critical Infrastructure (REC Campus)**: Rajalakshmi Engineering College (Thandalam, Chennai — `13.009644, 80.004336`) integrated with distance-weighted spatial proximity to nearest IMD Chembarambakkam station (`470 mm`, `5.76 km`).
 
 *For complete data provenance and methodology, see [`docs/data_sources.md`](./docs/data_sources.md).*
 

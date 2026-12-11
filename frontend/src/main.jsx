@@ -254,6 +254,12 @@ function DataMethods({ event, population }) {
           <h3>Rainfall &amp; hazard inputs</h3>
           <p>ERA5 precipitation on {eventDate.format(new Date(event.rainfall_date))} IST at the nearest grid cells and UrbanShield’s bundled hazard categories. Event survey depth is omitted.</p>
           <a href={event.rainfall_source_url} target="_blank" rel="noreferrer">{event.rainfall_source} <ArrowUpRight size={13} /></a>
+          {event.id === "chennai-2015" && (
+            <>
+              <p>For comparison, IMD measured 490 mm at Tambaram in the 24 hours ending at 08:30 IST on 2 December 2015.</p>
+              <a href="https://rcc.imdpune.gov.in/products/Climate_Diagnostic_Bulletins/cdbi_dec_2015.pdf#page=21" target="_blank" rel="noreferrer">IMD station bulletin <ArrowUpRight size={13} /></a>
+            </>
+          )}
         </div>
         <div className="panel method-card">
           <Map size={19} />

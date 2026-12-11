@@ -42,15 +42,16 @@ This document details the publicly available, real-world Chennai datasets integr
 ### 3. Chennai Meteorological Weather Station Network
 * **Dataset Name**: `chennai_rainfall_stations.csv`
 * **Source Organization**: India Meteorological Department (IMD) / GCC Regional Meteorological Centre (RMC) Chennai
-* **Original URL**: [https://github.com/Esri/arcgis-python-api](https://github.com/Esri/arcgis-python-api) / [https://mausam.imd.gov.in/chennai/](https://mausam.imd.gov.in/chennai/)
+* **Source verification**: [IMD December 2015 Climate Diagnostics Bulletin, Table 2](https://rcc.imdpune.gov.in/products/Climate_Diagnostic_Bulletins/cdbi_dec_2015.pdf#page=21) and the [2 December 2015 station bulletin transcription](https://www.livechennai.com/detailnews.asp?catid=25&nav=n&newsid=22993).
 * **Date Accessed**: August 2026
 * **File Format**: CSV
 * **Record Count**: 119 station/district records (20 core metropolitan Chennai weather stations)
 * **Relevant Fields**:
   * `WEATHER STATION`: Official station name (*e.g., Tambaram, Chembarambakkam, Chennai AP [Meenambakkam], Taramani ARG, Anna University ARG, Red Hills, Poonamallee, DGP Office*).
   * `LOCATION`: Chennai district locality.
-  * `RAINFALL`: Real observed rainfall in mm (*e.g., 49mm, 47mm, 35mm, 32mm, 27mm*).
+  * `RAINFALL_CM`: Observed 24-hour rainfall in centimetres, ending at 08:30 IST on 2 December 2015. Tambaram's 49 cm becomes 490 mm, Chembarambakkam's 47 cm becomes 470 mm, and Chennai Airport's 35 cm becomes 350 mm.
 * **How UrbanShield Uses It**: Spatial proximity matching using the Haversine formula assigns the nearest IMD station rainfall and station distance (km) to each zone.
+* **Unit conversion**: The station loader converts centimetres to millimetres before calculating risk, estimating pump requirements, or writing the zone snapshots. Observation overrides and the ERA5 replays already use millimetres and enter through their own data paths.
 * **Limitations**: Stations report cumulative 24h precipitation; micro-burst variances between stations are smoothed via distance-weighted confidence bounds.
 
 ---
@@ -78,7 +79,7 @@ This document details the publicly available, real-world Chennai datasets integr
 * **Official Coordinates**: `13.009644, 80.004336`
 * **Infrastructure Type**: Critical Higher-Education & Research Campus
 * **Environmental Data Linking & Proximity Provenance**:
-  * **Nearest IMD Rainfall Station**: `CHEMBARABAKKAM` (Observed Rainfall: `47.0 mm`, Haversine Distance: `5.76 km`)
+  * **Nearest IMD Rainfall Station**: `CHEMBARABAKKAM` (Observed Rainfall: `470 mm`, Haversine Distance: `5.76 km`)
   * **Nearest Surveyed Inundation Point**: OpenCity Subway waterlogging survey point (Surveyed Depth: `35.0 inches`, Haversine Distance: `18.89 km`)
   * **Nearest CMDA Flood Hazard Polygon**: `LOW` / `VERY_LOW` (Centroid Distance: `14.97 km`)
   * **Data Integrity Notice**: REC is integrated as a critical infrastructure monitoring asset. Environmental observations are linked from nearest available public telemetry and spatial surveys; they are not presented as direct on-campus telemetry measurements.
