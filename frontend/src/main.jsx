@@ -6,6 +6,7 @@ import {
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import ReplayMap from "./ReplayMap";
+import { fetchReplay } from "./replayData";
 import "./styles.css";
 
 const DEFAULT_LIMITS = { crews: 4, pumps: 6, budget: 500000 };
@@ -135,10 +136,20 @@ function LimitsForm({ draft, setDraft, onApply, loading, limits }) {
   );
 }
 
-function SiteDetail({ site, plan, planKey, populationRadius }) {
+function SiteDetail({ site, plan, planKey, populationRadius, limits }) {
   const assignment = plan.assignments[site.zone_id];
-  const solverReason = planKey === "population_aware" ? site.population_solver_reason : site.solver_reason;
-  const reason = planKey === "greedy" ? "" : solverReason.replace(/^SKIPPED: (Infeasible alone — )?/, "");
+  const remaining = {
+    crews: limits.crews - plan.crews_used,
+    pumps: limits.pumps - plan.pumps_used,
+    budget: limits.budget - plan.budget_used,
+  };
+  const missing = ["crews", "pumps", "budget"].filter((key) => site.requirements[key] > remaining[key]);
+  const reason = missing.map((key) => {
+    const needed = site.requirements[key];
+    return key === "budget"
+      ? `${rupees.format(needed)} needed, ${rupees.format(remaining[key])} left`
+      : `${needed} ${key} needed, ${remaining[key]} left`;
+  }).join(" · ");
   return (
     <section className="panel site-panel" aria-live="polite">
       <div className="site-context"><MapPin size={15} /><span>{site.zone_id}</span></div>
@@ -283,11 +294,9 @@ function App() {
       setLoading(true);
       setError("");
       try {
-        const response = await fetch(`/api/replays/${eventId}?${new URLSearchParams(requestLimits)}`, { signal: controller.signal });
-        const payload = await response.json();
-        if (!response.ok || !payload.success) throw new Error(payload.error?.message || "The replay could not be loaded.");
-        setResult(payload.data);
-        setSelectedId((current) => current ?? payload.data.locations[0].zone_id);
+        const replay = await fetchReplay(eventId, requestLimits, controller.signal);
+        setResult(replay);
+        setSelectedId((current) => current ?? replay.locations[0].zone_id);
       } catch (failure) {
         if (!controller.signal.aborted) setError(failure.message);
       } finally {
@@ -367,7 +376,7 @@ function App() {
             </section>
             <div className="controls-column">
               <LimitsForm draft={draft} setDraft={setDraft} onApply={(limits) => setRequestLimits({ ...requestLimits, ...limits })} loading={loading} limits={result?.limits} />
-              {currentSite && <SiteDetail site={currentSite} plan={highlighted} planKey={mapPlan} populationRadius={result.population.radius_m} />}
+              {currentSite && <SiteDetail site={currentSite} plan={highlighted} planKey={mapPlan} populationRadius={result.population.radius_m} limits={result.limits} />}
             </div>
           </div>
           {result && (
