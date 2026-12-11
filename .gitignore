@@ -23,4 +23,8 @@ venv.bak/
 .idea/
 *.swp
 .DS_Store
+
+# Web frontend
+frontend/node_modules/
+frontend/dist/
 Thumbs.db
