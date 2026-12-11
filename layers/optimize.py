@@ -61,7 +61,9 @@ class OptimizeLayer:
     def optimize_allocation(self, ranked_df: pd.DataFrame,
                             total_pumps: int = None,
                             total_crews: int = None,
-                            total_budget: float = None) -> tuple:
+                            total_budget: float = None, *,
+                            deterministic: bool = False,
+                            objective_coefficients: dict[str, int] | None = None) -> tuple:
         """
         Solves 0-1 Multi-Dimensional Knapsack problem using Google OR-Tools CP-SAT.
         
@@ -107,11 +109,16 @@ class OptimizeLayer:
         model.Add(sum(crews_req[i] * x[i] for i in range(num_zones)) <= crews_cap)
         model.Add(sum(int(cost_req[i]) * x[i] for i in range(num_zones)) <= int(budget_cap))
 
-        # Objective Function: Maximize sum of priority_score (scaled to integer)
-        model.Maximize(sum(int(df.iloc[i]["priority_score"] * 10000) * x[i] for i in range(num_zones)))
+        if objective_coefficients is None:
+            weights = [int(score * 10000) for score in df["priority_score"]]
+        else:
+            weights = [objective_coefficients[zone_id] for zone_id in df["zone_id"]]
+        model.Maximize(sum(weight * x[i] for i, weight in enumerate(weights)))
 
         # 3. Solve Model
         solver = cp_model.CpSolver()
+        if deterministic:
+            solver.parameters.num_search_workers = 1
         start_time = time.time()
         status = solver.Solve(model)
         solve_duration = time.time() - start_time
