@@ -31,6 +31,7 @@ jobs:
       - name: Build and verify replay data
         run: |
           python -m pip install "pandas==3.1.2" "ortools==9.15.6755"
+          python -m unittest discover -s backend/tests -p test_rainfall_units.py
           python -m research.export_pages_replays frontend/public/replays
           node --test frontend/test/pages-replay.test.js
       - name: Build the console

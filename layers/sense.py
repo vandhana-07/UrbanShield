@@ -29,6 +29,10 @@ RAINFALL_CSV_PATH = BASE_DIR / "data" / "chennai_rainfall_stations.csv"
 HAZARD_KML_PATH = BASE_DIR / "data" / "opencity_flood_hazard_zones.kml"
 DEFAULT_DB_PATH = BASE_DIR / "data" / "urbanshield.db"
 DEFAULT_CSV_PATH = BASE_DIR / "data" / "zones.csv"
+MM_PER_CM = 10.0
+RAINFALL_MM_DB_VERSION = 1
+ZONE_DATA_SOURCE = "OpenCity / GCC Flooding Survey + IMD Weather Stations"
+REC_DATA_SOURCE = "Official REC Campus Coordinates (Thandalam) + Linked IMD Chembarambakkam Observations"
 
 # Known IMD / GCC weather station GPS coordinates in the Chennai Metropolitan Region
 IMD_STATION_COORDS = {
@@ -93,25 +97,49 @@ class SenseLayer:
         conn.commit()
 
     def _load_rainfall_stations(self) -> pd.DataFrame:
-        """Loads and parses IMD rainfall station records."""
+        """Loads IMD station totals in centimetres and returns millimetres."""
         if not RAINFALL_CSV_PATH.exists():
             logger.warning(f"Rainfall CSV not found at {RAINFALL_CSV_PATH}")
             return pd.DataFrame(columns=["station", "lat", "lon", "rainfall_mm"])
 
         df_raw = pd.read_csv(RAINFALL_CSV_PATH)
+        # The original bundled CSV used an unlabeled RAINFALL column for the same cm totals.
+        rainfall_column = "RAINFALL_CM" if "RAINFALL_CM" in df_raw else "RAINFALL"
+        if rainfall_column not in df_raw:
+            raise ValueError("Station data must contain RAINFALL_CM or the legacy RAINFALL column in centimetres.")
         stations = []
         for _, row in df_raw.iterrows():
             st_name = str(row.get("WEATHER STATION", "")).strip().upper()
-            rf_val = float(row.get("RAINFALL", 0.0))
             if st_name in IMD_STATION_COORDS:
                 lat, lon = IMD_STATION_COORDS[st_name]
                 stations.append({
                     "station": st_name,
                     "lat": lat,
                     "lon": lon,
-                    "rainfall_mm": rf_val
+                    "rainfall_mm": float(row[rainfall_column]) * MM_PER_CM,
                 })
         return pd.DataFrame(stations)
+
+    def _upgrade_station_rainfall(self, conn: sqlite3.Connection):
+        """Correct old cached IMD rows while preserving other observations."""
+        if conn.execute("PRAGMA user_version").fetchone()[0] >= RAINFALL_MM_DB_VERSION:
+            return
+
+        stations = self._load_rainfall_stations()
+        if stations.empty:
+            return
+
+        conn.executemany("""
+            UPDATE zones
+            SET rainfall_mm = ?
+            WHERE nearest_rainfall_station = ?
+              AND rainfall_mm = ?
+              AND data_source IN (?, ?)
+            """, (
+            (row.rainfall_mm, row.station, row.rainfall_mm / MM_PER_CM, ZONE_DATA_SOURCE, REC_DATA_SOURCE)
+            for row in stations.itertuples(index=False)
+        ))
+        conn.execute(f"PRAGMA user_version = {RAINFALL_MM_DB_VERSION}")
 
     def load_real_data_to_db(self) -> pd.DataFrame:
         """
@@ -185,7 +213,7 @@ class SenseLayer:
                 "inundation_dist_km": 18.89,
                 "hazard_dist_km": 14.97,
                 "nearest_inundation_desc": "Subway waterlogging survey point (35.0 inches at 18.89 km)",
-                "data_source": "Official REC Campus Coordinates (Thandalam) + Linked IMD Chembarambakkam Observations"
+                "data_source": REC_DATA_SOURCE
             }
         ]
 
@@ -204,7 +232,7 @@ class SenseLayer:
                 dist_km = round(float(dists[min_idx]), 2)
             else:
                 nearest_name = "CHENNAI AP"
-                rf_mm = 35.0
+                rf_mm = 35.0 * MM_PER_CM
                 dist_km = 0.0
 
             valid_rows.append({
@@ -218,7 +246,7 @@ class SenseLayer:
                 "nearest_rainfall_station": nearest_name,
                 "rainfall_station_dist_km": dist_km,
                 "ground_remarks": z["remarks"],
-                "data_source": z.get("data_source", "OpenCity / GCC Flooding Survey + IMD Weather Stations")
+                "data_source": z.get("data_source", ZONE_DATA_SOURCE)
             })
 
         valid_df = pd.DataFrame(valid_rows)
@@ -243,6 +271,7 @@ class SenseLayer:
                     item["rainfall_station_dist_km"], item["ground_remarks"],
                     item["data_source"], current_time
                 ))
+            conn.execute(f"PRAGMA user_version = {RAINFALL_MM_DB_VERSION}")
             conn.commit()
 
         # Also save zones.csv with clean real schema
@@ -271,6 +300,7 @@ class SenseLayer:
             self.load_real_data_to_db()
 
         with sqlite3.connect(self.db_path) as conn:
+            self._upgrade_station_rainfall(conn)
             query = """
                 SELECT zone_id, zone_name, latitude, longitude, inundation_depth_inches,
                        hazard_category, rainfall_mm, nearest_rainfall_station,
