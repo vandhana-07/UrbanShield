@@ -39,7 +39,7 @@ class OptimizeLayer:
         self.total_crews = total_crews
         self.total_budget = total_budget
 
-    def _calculate_zone_requirements(self, row: pd.Series) -> tuple:
+    def calculate_zone_requirements(self, row: pd.Series) -> tuple:
         """
         Calculates required pumps, crews, and cost for a zone based on real flood evidence.
         
@@ -85,7 +85,7 @@ class OptimizeLayer:
         cost_req = []
 
         for _, row in df.iterrows():
-            p, c, cost = self._calculate_zone_requirements(row)
+            p, c, cost = self.calculate_zone_requirements(row)
             pumps_req.append(p)
             crews_req.append(c)
             cost_req.append(cost)
