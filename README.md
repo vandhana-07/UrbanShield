@@ -14,6 +14,8 @@
 
 The React console compares three response plans for the 2015 Chennai flood and Cyclone Michaung in 2023. Explore the sixteen study sites on the map, highlight a strategy, change the crew, pump, and budget limits, and export the results.
 
+[Open the public replay console](https://vandhana-07.github.io/UrbanShield/)
+
 Run these commands from the repository root with Python 3.10+ and Node.js 22.12+.
 
 ```bash
@@ -26,6 +28,8 @@ python -m flask --app backend.app run
 Open [UrbanShield](http://127.0.0.1:5000) in your browser. The replay runs from a checked-in snapshot and the Flask backend. Basemap tiles require internet access.
 
 For frontend development, run the Flask command and `npm --prefix frontend run dev` in separate terminals. See the [two-event benchmark](docs/replay_comparison.md) for sources, reproduction steps, and results.
+
+The GitHub Pages workflow pre-solves the distinct feasible resource combinations with the Python replay engine. The public console uses those results to apply crew, pump, budget, and reference-radius changes in the browser.
 
 ---
 
