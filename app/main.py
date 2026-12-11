@@ -29,6 +29,8 @@ except ImportError:
     HAS_FOLIUM = False
 
 from data.update_manager import UpdateManager
+from layers.optimize import OptimizeLayer
+from layers.replay import greedy_plan, site_requirements
 
 # Configure Streamlit Page
 st.set_page_config(
@@ -514,11 +516,11 @@ def main():
     # ------------------------------------------------------------------
     total_locations = len(active_df) if not active_df.empty else 16
     crit_high_count = len(active_df[active_df["risk_score"] >= 0.50]) if not active_df.empty else 8
-    pumps_deployed = summary.get("pumps_deployed", 4)
+    pumps_deployed = summary.get("pumps_deployed", 0)
     pumps_cap = summary.get("total_pumps_capacity", 6)
-    crews_deployed = summary.get("crews_deployed", 4)
+    crews_deployed = summary.get("crews_deployed", 0)
     crews_cap = summary.get("total_crews_capacity", 4)
-    budget_spent = summary.get("budget_spent", 390000.0)
+    budget_spent = summary.get("budget_spent", 0.0)
     budget_cap = summary.get("total_budget_capacity", 500000.0)
 
     kpi1, kpi2, kpi3, kpi4, kpi5 = st.columns(5)
@@ -622,33 +624,39 @@ def main():
             allocated_zones = active_df[active_df["allocation_status"] == "ALLOCATED"]
             unserved_critical = active_df[(active_df["allocation_status"] == "SKIPPED") & (active_df["priority_score"] >= 0.65)]
             
-            primary_zone = allocated_zones.iloc[0]["zone_name"] if not allocated_zones.empty else "None"
-            sec_zones = [z for z in allocated_zones["zone_name"].tolist() if z != primary_zone]
+            dispatch = [
+                f"{row.zone_name} ({row.allocated_pumps} {'pump' if row.allocated_pumps == 1 else 'pumps'}, "
+                f"{row.allocated_crews} {'crew' if row.allocated_crews == 1 else 'crews'}, ₹{row.allocated_cost:,.0f})"
+                for row in allocated_zones.itertuples(index=False)
+            ]
+            primary = dispatch[0] if dispatch else "None"
+            secondary = " · ".join(dispatch[1:]) or "None"
+            unserved_names = ", ".join(unserved_critical["zone_name"]) or "None"
 
             st.markdown(f"""
                 <div class="commander-briefing">
                     <h3 style="color: #EF4444; margin-top: 0; font-size: 1.35rem;">⚠️ OPERATIONAL SITUATION ASSESSMENT</h3>
                     <p style="font-size: 1.05rem; line-height: 1.5; color: #F1F5F9; margin-bottom: 0.8rem;">
                         <b>CURRENT SITUATION:</b> <b>{len(allocated_zones)} municipal zones</b> are actively allocated emergency intervention resources. 
-                        <b>{len(unserved_critical)} high-priority zones</b> remain unserviced due to the strict <b>4-crew emergency pool constraint</b>.
+                        <b>{len(unserved_critical)} high-priority zones</b> remain unassigned under the current resource caps.
                     </p>
                     <hr style="border: none; border-top: 1px solid rgba(255,255,255,0.1); margin: 0.8rem 0;">
                     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; font-size: 0.95rem;">
                         <div>
                             <span style="color: #38BDF8; font-weight: 600;">✓ PRIMARY DEPLOYMENT ORDER:</span><br>
-                            <span style="font-size: 1.1rem; font-weight: 700; color: #F8FAFC;">{primary_zone}</span> (2 Heavy Pumps, 2 Rescue Crews — ₹1,80,000)
+                            <span style="font-size: 1.1rem; font-weight: 700; color: #F8FAFC;">{primary}</span>
                         </div>
                         <div>
                             <span style="color: #34D399; font-weight: 600;">✓ SECONDARY DISPATCH ORDERS:</span><br>
-                            <span style="font-size: 1.05rem; font-weight: 600; color: #E2E8F0;">{', '.join(sec_zones) if sec_zones else 'None'}</span> (1 Pump, 1 Crew each)
+                            <span style="font-size: 1.05rem; font-weight: 600; color: #E2E8F0;">{secondary}</span>
                         </div>
                         <div>
                             <span style="color: #F87171; font-weight: 600;">⚠ UNSERVED HIGH-PRIORITY BOTTLENECK:</span><br>
-                            <span style="font-size: 1.05rem; font-weight: 700; color: #FCA5A5;">{', '.join(unserved_critical['zone_name'].tolist()) if not unserved_critical.empty else 'None'}</span>
+                            <span style="font-size: 1.05rem; font-weight: 700; color: #FCA5A5;">{unserved_names}</span>
                         </div>
                         <div>
-                            <span style="color: #FBBF24; font-weight: 600;">🚨 COMMAND ESCALATION DIRECTIVE:</span><br>
-                            <span style="color: #FEF08A; font-weight: 600;">Immediate request for +2 emergency rescue crews to City Command.</span>
+                            <span style="color: #FBBF24; font-weight: 600;">RESOURCE USE</span><br>
+                            <span style="color: #FEF08A; font-weight: 600;">{pumps_deployed}/{pumps_cap} pumps and {crews_deployed}/{crews_cap} crews assigned</span>
                         </div>
                     </div>
                 </div>
@@ -665,24 +673,21 @@ CLASSIFICATION: EMERGENCY DISPATCH ORDER / STRICT RESOURCE CONSTRAINED
 ================================================================================
 
 1. SITUATION OVERVIEW:
-   - Monitored Urban Infrastructure Locations : 16 locations
+   - Monitored Urban Infrastructure Locations : {total_locations} locations
    - Critical / High Inundation Zones          : {crit_high_count} zones (Risk >= 0.50)
-   - Available Rescue Crew Capacity            : {crews_cap} Teams (100% Committed)
-   - Available Portable Pumps Capacity         : {pumps_cap} Units (4 Deployed)
+   - Rescue crews assigned                     : {crews_deployed} of {crews_cap}
+   - Portable pumps assigned                   : {pumps_deployed} of {pumps_cap}
    - Total Emergency Operating Pool            : ₹{budget_cap:,.0f} (₹{budget_spent:,.0f} Committed)
 
 2. DEPLOYED INTERVENTION ORDERS:
-   - PRIMARY: {primary_zone} (2 Heavy Pumps + 2 Rescue Crews)
-   - SECONDARY: {', '.join(sec_zones)} (1 Pump + 1 Rescue Crew Each)
+   - PRIMARY: {primary}
+   - SECONDARY: {secondary}
 
 3. UNSERVED HIGH-PRIORITY BOTTLENECKS:
-   - {', '.join(unserved_critical['zone_name'].tolist()) if not unserved_critical.empty else 'None'}
-   - DIRECTIVE: ESCALATE FOR REINFORCEMENTS (Requires +2 Rescue Crews)
+   - {unserved_names}
 
 4. AI REASONING / EXPLAINABILITY:
-   - Global Knapsack Objective: Maximizes total city-wide priority coverage ({summary.get('total_covered_score', 1.6533):.4f}).
-   - Servicing 3 population hubs protects +7.5% higher total priority coverage 
-     than exhausting all remaining crews on a single secondary high-severity point.
+   - Combined priority score covered: {summary.get('total_covered_score', 0.0):.4f}
 ================================================================================
 """
                     st.code(brief_text, language="text")
@@ -808,10 +813,11 @@ CLASSIFICATION: EMERGENCY DISPATCH ORDER / STRICT RESOURCE CONSTRAINED
                 selected_zone_name = st.selectbox("Select Monitored Infrastructure Zone", zone_options, index=1 if len(zone_options) > 1 else 0)
                 selected_row = baseline_df[baseline_df["zone_name"] == selected_zone_name].iloc[0]
                 
-                curr_rain = float(selected_row.get("rainfall_mm", 35.0))
+                curr_rain = float(selected_row["rainfall_mm"])
                 curr_depth = float(selected_row.get("inundation_depth_inches", 10.0))
 
-                sim_rain = st.slider("Simulated Precipitation (mm)", 0.0, 300.0, float(min(curr_rain + 45.0, 300.0)), 1.0)
+                surge_rain = curr_rain + 45.0
+                sim_rain = st.slider("Simulated Precipitation (mm)", 0.0, max(300.0, surge_rain), surge_rain, 1.0)
                 sim_depth = st.slider("Simulated Inundation Depth (inches)", 0.0, 60.0, float(min(curr_depth + 14.0, 60.0)), 0.5)
 
                 if st.button("⚡ APPLY SIMULATED TELEMETRY IN-MEMORY", type="primary", use_container_width=True):
@@ -921,7 +927,7 @@ CLASSIFICATION: EMERGENCY DISPATCH ORDER / STRICT RESOURCE CONSTRAINED
             with m2:
                 st.metric("Rescue Crews", f"{summary.get('crews_deployed', 4)} / {summary.get('total_crews_capacity', 4)}", "Bottleneck Constraint")
             with m3:
-                st.metric("Budget Spent", f"₹{summary.get('budget_spent', 390000.0):,.0f}", f"Cap: ₹{summary.get('total_budget_capacity', 500000.0):,.0f}")
+                st.metric("Budget Spent", f"₹{budget_spent:,.0f}", f"Cap: ₹{budget_cap:,.0f}")
             with m4:
                 st.metric("Solver Status", summary.get("solver_status", "OPTIMAL"), f"Solve Time: {summary.get('solve_time_seconds', 0.021):.3f}s")
 
@@ -948,44 +954,31 @@ CLASSIFICATION: EMERGENCY DISPATCH ORDER / STRICT RESOURCE CONSTRAINED
         UrbanShield maximizes **total protected city-wide priority coverage** under scarce emergency rescue crew bottlenecks.
         """)
 
-        col_opt_a, col_opt_b = st.columns(2)
-        with col_opt_a:
-            st.markdown("""
-                <div class="tradeoff-card" style="border-left: 4px solid #F87171;">
-                    <h4 style="color: #F87171; margin-top: 0;">OPTION A: GREEDY ALLOCATION</h4>
-                    <p><b>Strategy:</b> Blindly allocate to Rank 1 and Rank 2 in order.</p>
-                    <ul>
-                        <li><b>Velachery Lake Basin (Rank 1):</b> 2 Crews, 2 Pumps (₹1,80,000)</li>
-                        <li><b>Adyar River South Bank (Rank 2):</b> 2 Crews, 2 Pumps (₹1,80,000)</li>
-                    </ul>
-                    <hr style="border: none; border-top: 1px solid rgba(255,255,255,0.1);">
-                    <p><b>Total Crews Consumed:</b> 4 / 4 (Exhausted)</p>
-                    <p><b>Total Zones Serviced:</b> <b>2 Zones</b></p>
-                    <p style="font-size: 1.2rem; font-weight: 700; color: #FCA5A5;">Total Priority Coverage = 0.8023 + 0.7358 = 1.5381</p>
-                </div>
-            """, unsafe_allow_html=True)
-
-        with col_opt_b:
-            st.markdown("""
-                <div class="tradeoff-card" style="border-left: 4px solid #34D399;">
-                    <h4 style="color: #34D399; margin-top: 0;">OPTION B: URBANSHIELD GLOBAL OPTIMUM ✓</h4>
-                    <p><b>Strategy:</b> CP-SAT Multi-Dimensional Knapsack Global Solve.</p>
-                    <ul>
-                        <li><b>Velachery Lake Basin (Rank 1):</b> 2 Crews, 2 Pumps (₹1,80,000)</li>
-                        <li><b>Taramani IT Corridor (Rank 9):</b> 1 Crew, 1 Pump (₹1,05,000)</li>
-                        <li><b>Anna University Canal (Rank 10):</b> 1 Crew, 1 Pump (₹1,05,000)</li>
-                    </ul>
-                    <hr style="border: none; border-top: 1px solid rgba(255,255,255,0.1);">
-                    <p><b>Total Crews Consumed:</b> 4 / 4 (Exhausted)</p>
-                    <p><b>Total Zones Serviced:</b> <b>3 Zones</b></p>
-                    <p style="font-size: 1.2rem; font-weight: 700; color: #6EE7B7;">Total Priority Coverage = 0.8023 + 0.4343 + 0.4167 = 1.6533</p>
-                    <p style="color: #38BDF8; font-weight: 600;">→ +7.5% higher total priority coverage across 3 population hubs!</p>
-                </div>
-            """, unsafe_allow_html=True)
-
-        st.markdown("<br>", unsafe_allow_html=True)
-        st.markdown("### 🔍 Zone-by-Zone Explainability Inspector")
         if not active_df.empty:
+            ranked = active_df.sort_values(["priority_score", "zone_id"], ascending=[False, True])
+            requirements = site_requirements(ranked, OptimizeLayer())
+            greedy = greedy_plan(requirements, {"crews": crews_cap, "pumps": pumps_cap, "budget": budget_cap})
+            greedy_zones = ranked[ranked["zone_id"].isin(greedy)]
+            assigned = ranked[ranked["allocation_status"] == "ALLOCATED"]
+            st.dataframe(pd.DataFrame([
+                {
+                    "Strategy": "Highest priority first",
+                    "Assigned zones": ", ".join(greedy_zones["zone_name"]) or "None",
+                    "Pumps": sum(entry["pumps"] for entry in greedy.values()),
+                    "Crews": sum(entry["crews"] for entry in greedy.values()),
+                    "Planned cost": sum(entry["budget"] for entry in greedy.values()),
+                    "Combined priority": round(float(greedy_zones["priority_score"].sum()), 4),
+                },
+                {
+                    "Strategy": "UrbanShield solver",
+                    "Assigned zones": ", ".join(assigned["zone_name"]) or "None",
+                    "Pumps": pumps_deployed,
+                    "Crews": crews_deployed,
+                    "Planned cost": budget_spent,
+                    "Combined priority": round(float(assigned["priority_score"].sum()), 4),
+                },
+            ]), hide_index=True)
+            st.markdown("### 🔍 Zone-by-Zone Explainability Inspector")
             selected_zone_name = st.selectbox("Select Zone to Inspect Reasoning", active_df["zone_name"].tolist())
             z_row = active_df[active_df["zone_name"] == selected_zone_name].iloc[0]
 
@@ -1029,8 +1022,8 @@ CLASSIFICATION: EMERGENCY DISPATCH ORDER / STRICT RESOURCE CONSTRAINED
 
                     st.success("✓ Simulation Executed Successfully!")
 
-                    b_cov = comp_delta.get("global_metrics", {}).get("score_coverage_pct", {}).get("before", 20.8)
-                    s_cov = comp_delta.get("global_metrics", {}).get("score_coverage_pct", {}).get("after", 41.6)
+                    b_cov = comp_delta["global_metrics"]["score_coverage_pct"]["before"]
+                    s_cov = comp_delta["global_metrics"]["score_coverage_pct"]["after"]
                     delta_cov = s_cov - b_cov
 
                     b_zones = comp_delta.get("global_metrics", {}).get("serviced_zones", {}).get("before", 3)
@@ -1062,9 +1055,15 @@ CLASSIFICATION: EMERGENCY DISPATCH ORDER / STRICT RESOURCE CONSTRAINED
         st.subheader("🎓 Critical Infrastructure Profile: Rajalakshmi Engineering College (REC)")
         st.caption("Digital Twin & Geospatial Evidence Attribution for Higher-Education Campus Infrastructure")
 
+        rec_rows = active_df[active_df["zone_id"] == "CHN-REC-01"] if not active_df.empty else active_df
+        if rec_rows.empty:
+            st.info("No campus data is available for the active scenario.")
+            return
+        rec = rec_rows.iloc[0]
+
         col_rec_info, col_rec_trace = st.columns([1, 1.2])
         with col_rec_info:
-            st.markdown("""
+            st.markdown(f"""
                 <div class="tradeoff-card" style="border-left: 4px solid #8B5CF6;">
                     <h3 style="color: #8B5CF6; margin-top: 0;">🎓 Rajalakshmi Engineering College</h3>
                     <p><b>Zone Identifier:</b> <code>CHN-REC-01</code></p>
@@ -1072,10 +1071,10 @@ CLASSIFICATION: EMERGENCY DISPATCH ORDER / STRICT RESOURCE CONSTRAINED
                     <p><b>GPS Coordinates:</b> <code>13.009644, 80.004336</code></p>
                     <p><b>Facility Classification:</b> Critical Higher-Education & Research Infrastructure</p>
                     <hr style="border: none; border-top: 1px solid rgba(255,255,255,0.1);">
-                    <p><b>Evidence-Based Risk Score:</b> <code>0.1990</code> (Low Risk Tier)</p>
-                    <p><b>Priority Score:</b> <code>0.1559</code> (Rank 16 / 16)</p>
-                    <p><b>Evidence Quality Confidence:</b> <code>95.7%</code> (Distance-Weighted Proxy)</p>
-                    <p><b>Operational Action Directive:</b> <span style="color:#10B981;font-weight:700;">ROUTINE TELEMETRY MONITORING</span></p>
+                    <p><b>Evidence-Based Risk Score:</b> <code>{rec['risk_score']:.4f}</code></p>
+                    <p><b>Priority Score:</b> <code>{rec['priority_score']:.4f}</code> (Rank {rec['priority_rank']} / {total_locations})</p>
+                    <p><b>Evidence Quality Confidence:</b> <code>{rec['risk_confidence']:.1%}</code> (Distance-Weighted Proxy)</p>
+                    <p><b>Operational Action Directive:</b> <span style="color:#10B981;font-weight:700;">{rec['recommended_action']}</span></p>
                 </div>
             """, unsafe_allow_html=True)
 
@@ -1083,12 +1082,12 @@ CLASSIFICATION: EMERGENCY DISPATCH ORDER / STRICT RESOURCE CONSTRAINED
 
         with col_rec_trace:
             st.markdown("### 🔎 Spatially Linked Evidence Trace")
-            st.markdown("""
+            st.markdown(f"""
                 <div class="trace-step">
                     <b style="color: #38BDF8;">1. METEOROLOGICAL RAINFALL EVIDENCE</b><br>
-                    • Nearest IMD Weather Station: <b>CHEMBARABAKKAM</b><br>
-                    • Geodesic Haversine Distance: <b>5.76 km</b><br>
-                    • Real Observed 24h Rainfall: <b>47.0 mm</b>
+                    • Nearest IMD Weather Station: <b>{rec['nearest_rainfall_station']}</b><br>
+                    • Geodesic Haversine Distance: <b>{rec['rainfall_station_dist_km']:.2f} km</b><br>
+                    • Active rainfall input: <b>{rec['rainfall_mm']:.1f} mm</b>
                 </div>
                 <div class="trace-step">
                     <b style="color: #FBBF24;">2. PHYSICAL INUNDATION EVIDENCE</b><br>
