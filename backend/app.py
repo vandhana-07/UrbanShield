@@ -1,11 +1,12 @@
 import logging
 import sys
 from pathlib import Path
-from flask import Flask, jsonify
+from flask import Flask, jsonify, request, send_from_directory
 from flask_cors import CORS
 
 BACKEND_DIR = Path(__file__).resolve().parent
 BASE_DIR = BACKEND_DIR.parent
+FRONTEND_DIST = BASE_DIR / "frontend" / "dist"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 if str(BASE_DIR) not in sys.path:
@@ -81,12 +82,19 @@ def create_app(config_class=Config):
     # Root health probe
     @app.route("/", methods=["GET"])
     def root():
+        preferred = request.accept_mimetypes.best_match(["application/json", "text/html"])
+        if preferred == "text/html" and (FRONTEND_DIST / "index.html").is_file():
+            return send_from_directory(FRONTEND_DIST, "index.html")
         return jsonify({
             "name": "UrbanShield API",
             "status": "online",
             "version": Config.API_VERSION,
             "docs_info": "Access backend endpoints under /api"
         })
+
+    @app.get("/assets/<path:filename>")
+    def frontend_asset(filename):
+        return send_from_directory(FRONTEND_DIST / "assets", filename)
 
     # Create tables automatically
     with app.app_context():
