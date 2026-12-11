@@ -31,6 +31,7 @@ DEFAULT_LIMITS = {
 MAX_RESOURCE_LIMIT = 2_147_483_647
 DEFAULT_RADIUS_METRES = 250
 REFERENCE_RADII_METRES = (0, 250, 500)
+RESOURCE_ORDER = ("crews", "pumps", "budget")
 
 
 def validate_limits(limits):
@@ -55,23 +56,46 @@ def rank_locations(locations):
     return ranked.sort_values(["priority_score", "zone_id"], ascending=[False, True]).reset_index(drop=True)
 
 
-def greedy_plan(ranked, optimizer, limits):
+def site_requirements(ranked, optimizer):
+    requirements = {}
+    for _, site in ranked.iterrows():
+        pumps, crews, cost = optimizer.calculate_zone_requirements(site)
+        requirements[site["zone_id"]] = {"crews": crews, "pumps": pumps, "budget": int(cost)}
+    return requirements
+
+
+def reachable_resource_states(requirements):
+    states = {(0, 0, 0)}
+    for entry in requirements:
+        crews, pumps, budget = (entry[resource] for resource in RESOURCE_ORDER)
+        states |= {(c + crews, p + pumps, b + budget) for c, p, b in states}
+    return sorted(states)
+
+
+def tight_resource_caps(states, limits):
+    """Remove spare headroom without changing which selections are feasible."""
+    crews, pumps, budget = (limits[resource] for resource in RESOURCE_ORDER)
+    feasible = [(c, p, b) for c, p, b in states if c <= crews and p <= pumps and b <= budget]
+    return tuple(map(max, zip(*feasible, strict=True)))
+
+
+def greedy_plan(requirements, limits):
     """Take locations in priority order, skipping any that exceed a remaining cap."""
     remaining = limits.copy()
     assignments = {}
-    for _, zone in ranked.iterrows():
-        pumps, crews, cost = optimizer.calculate_zone_requirements(zone)
-        required = {"crews": crews, "pumps": pumps, "budget": int(cost)}
+    for zone_id, required in requirements.items():
         if all(required[key] <= remaining[key] for key in remaining):
-            assignments[zone["zone_id"]] = required
+            assignments[zone_id] = required
             for key in remaining:
                 remaining[key] -= required[key]
     return assignments
 
 
-def solver_plan(ranked, optimizer, coefficients=None):
+def solver_plan(ranked, optimizer, tight_caps, coefficients=None):
+    crews, pumps, budget = tight_caps
     allocated, summary = optimizer.optimize_allocation(
-        ranked, deterministic=True, objective_coefficients=coefficients
+        ranked, total_crews=crews, total_pumps=pumps, total_budget=budget,
+        deterministic=True, objective_coefficients=coefficients,
     )
     selected = allocated[allocated["allocation_status"] == "ALLOCATED"]
     assignments = {
@@ -82,7 +106,28 @@ def solver_plan(ranked, optimizer, coefficients=None):
         }
         for row in selected.itertuples(index=False)
     }
-    return assignments, allocated.set_index("zone_id")["allocation_reason"].to_dict(), summary["solver_status"]
+    return assignments, summary["solver_status"]
+
+
+def solver_reasons(assignments, requirements, limits):
+    remaining = {
+        resource: cap - sum(entry[resource] for entry in assignments.values())
+        for resource, cap in limits.items()
+    }
+    reasons = {}
+    for zone_id, required in requirements.items():
+        if zone_id in assignments:
+            reasons[zone_id] = f"ALLOCATED: {required['pumps']} pumps, {required['crews']} crews (₹{required['budget']:,.0f})"
+            continue
+        unfilled = [
+            f"requires {required[resource]:,} {resource}, {remaining[resource]:,} available"
+            for resource in RESOURCE_ORDER if required[resource] > remaining[resource]
+        ]
+        reasons[zone_id] = (
+            "SKIPPED: " + ", ".join(unfilled)
+            if unfilled else "SKIPPED: Other sites provide a higher combined objective under the shared limits"
+        )
+    return reasons
 
 
 def summarize_plan(assignments, ranked, reference_ids, population, weighted_scores):
@@ -130,10 +175,14 @@ def run_replay(
         for row in ranked.itertuples(index=False)
     }
 
-    optimizer = OptimizeLayer(total_pumps=pumps, total_crews=crews, total_budget=budget)
-    greedy = greedy_plan(ranked, optimizer, limits)
-    optimized, reasons, status = solver_plan(ranked, optimizer)
-    aware, aware_reasons, aware_status = solver_plan(ranked, optimizer, weighted_scores)
+    optimizer = OptimizeLayer()
+    requirements = site_requirements(ranked, optimizer)
+    tight_caps = tight_resource_caps(reachable_resource_states(requirements.values()), limits)
+    greedy = greedy_plan(requirements, limits)
+    optimized, status = solver_plan(ranked, optimizer, tight_caps)
+    aware, aware_status = solver_plan(ranked, optimizer, tight_caps, weighted_scores)
+    reasons = solver_reasons(optimized, requirements, limits)
+    aware_reasons = solver_reasons(aware, requirements, limits)
 
     # The satellite reference is read only for evaluation, after both plans are fixed.
     reference_ids = {
@@ -151,6 +200,7 @@ def run_replay(
         "locations": [
             {
                 **by_id[zone_id], **scores[zone_id], "rank": rank,
+                "requirements": requirements[zone_id],
                 "nearby_population": population[zone_id],
                 "matches_reference": zone_id in reference_ids,
                 "solver_reason": reasons[zone_id],
